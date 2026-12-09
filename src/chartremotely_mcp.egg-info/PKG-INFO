@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: chartremotely-mcp
-Version: 0.3.0
+Version: 0.4.8
 Summary: ChartRemotely — Tollbooth DPYC Operator MCP for remote control of desktop charting applications
 Author: Lonnie VanZandt
 License-Expression: Apache-2.0
@@ -12,7 +12,7 @@ Requires-Dist: httpx>=0.27.0
 Requires-Dist: pydantic>=2.0.0
 Requires-Dist: pydantic-settings>=2.0.0
 Requires-Dist: python-dotenv>=1.0.0
-Requires-Dist: tollbooth-dpyc[nostr]==0.102.1
+Requires-Dist: tollbooth-dpyc[nostr]==0.138.0
 Provides-Extra: dev
 Requires-Dist: ruff>=0.16.0; extra == "dev"
 Requires-Dist: pytest>=8.0; extra == "dev"
@@ -99,6 +99,13 @@ require changes in both repositories, in public.
 
 - [ChartRemotely-agent](https://github.com/lonniev/ChartRemotely-agent) — runs on the patron's Mac
 - [chartremotely.tollbooth-dpyc.com](https://chartremotely.tollbooth-dpyc.com) — the web app, built from `frontend/` here
+
+<!-- dpyc-family -->
+## Part of Tollbooth DPYC™
+
+This service is one of the Tollbooth DPYC™ family of MCP servers.
+Browse them all in the [MCP catalog](https://cafe.tollbooth-dpyc.com/collections/mcps).
+The [DPYC Oracle](https://dpyc-oracle.fastmcp.app/mcp) lists the live network with its free `list_services` tool.
 
 ## License
 
