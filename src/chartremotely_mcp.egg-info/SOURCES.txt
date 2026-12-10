@@ -32,6 +32,8 @@ changelog.d/changed-dpyc-listing.md
 changelog.d/changed-tollbooth-dpyc-0.133.0.md
 changelog.d/changed-tollbooth-dpyc-0.133.1.md
 changelog.d/changed-tollbooth-dpyc-0.135.0.md
+changelog.d/changed-tollbooth-dpyc-0.138.0.md
+changelog.d/changed-tollbooth-dpyc-0.139.0.md
 changelog.d/changed-tollbooth-web-4.10.0.md
 changelog.d/changed-tollbooth-web-4.6.0.md
 changelog.d/changed-tollbooth-web-4.8.0.md

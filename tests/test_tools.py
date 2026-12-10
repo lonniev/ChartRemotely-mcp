@@ -112,8 +112,7 @@ def billing(monkeypatch):
     monkeypatch.setattr(server.runtime, "require_caller_proof", require_caller_proof)
     monkeypatch.setattr(server.runtime, "inject_low_balance_warning",
                         lambda result, npub: _identity(result))
-    for name in ("fire_and_forget_demand_increment", "fire_and_forget_supply_increment",
-                 "fire_and_forget_notarize_if_stale"):
+    for name in ("fire_and_forget_demand_increment", "fire_and_forget_supply_increment"):
         monkeypatch.setattr(server.runtime, name, lambda *a, **k: None)
     return calls
 
