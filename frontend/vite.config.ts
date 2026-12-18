@@ -26,7 +26,7 @@ export default defineConfig({
       mcpUrl: "https://chartremotely-mcp.fastmcp.app/mcp",
       toolPrefix: "chart",
       source: "https://github.com/lonniev/ChartRemotely-mcp",
-      registryName: "io.github.lonniev/chartremotely-mcp",
+      registryName: "com.tollbooth-dpyc/chartremotely-mcp",
       body: "agent-guide.md",
       links: [{ label: "The Mac agent", url: "https://github.com/lonniev/ChartRemotely-agent" }],
     }),

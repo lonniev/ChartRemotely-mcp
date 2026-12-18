@@ -1,0 +1,1 @@
+- The Official MCP Registry name is `com.tollbooth-dpyc/chartremotely-mcp`. A tag or a manual run asks the dpyc-community fleet publisher to publish it.
