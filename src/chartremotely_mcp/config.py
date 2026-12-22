@@ -22,13 +22,9 @@ class Settings(BaseSettings):
     constraints_config: str | None = None
 
     # -- Nostr relays (optional override) -----------------------------
+    #: Comma-separated ``wss://`` URLs. When unset, wake pings go to the
+    #: DPYC relay set from ``tollbooth.relay_registry``.
     tollbooth_nostr_relays: str | None = None
-
-    # -- Relay tuning --------------------------------------------------
-    #: How long an agent's poll is held open before answering empty. Long
-    #: enough that idle agents are nearly silent, short enough that no
-    #: intermediary times the connection out.
-    agent_poll_seconds: float = 25.0
 
     model_config = {"env_prefix": "", "env_file": ".env"}
 

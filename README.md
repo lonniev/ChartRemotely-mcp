@@ -7,6 +7,13 @@ monitor anywhere by voice or by tool call.
 The operator never touches a broker API and never drives a GUI itself. It
 pairs agents, bills per request, and relays a narrow vocabulary.
 
+An idle agent does not hold an HTTP poll open. When a command is queued
+the operator publishes a signed Nostr wake ping (kind 24101) naming the
+target `agent_id`; the agent then polls once. `POST /agent/poll` answers
+at once. The ping carries no command and no secret. Details of the
+subscription, verification rules, and the idle fallback are in
+[PROTOCOL.md](PROTOCOL.md#nostr-push-wake).
+
 ## Why this exists
 
 Desktop charting applications have no automation surface. thinkorswim in

@@ -29,6 +29,20 @@ def test_connected_is_derived_from_the_last_poll():
     assert agent.connected()
 
 
+def test_an_idle_wake_capable_agent_stays_connected_across_the_fallback():
+    """A healthy idle agent polls on wake or on the slow fallback, not every
+    25 seconds. Ninety seconds of quiet is no longer evidence it is gone."""
+    agent = agents.Agent(agent_id="a1", npub="npub1x", label="wall", secret="")
+    agent.last_seen = time.time() - 120
+    assert agent.connected()
+    agent.last_seen = time.time() - (agents.FALLBACK_POLL_SECONDS + 1)
+    assert agent.connected(), "the fallback plus slack still counts as live"
+    agent.last_seen = time.time() - (agents.CONNECTED_WITHIN_SECONDS + 1)
+    assert not agent.connected()
+    assert agents.FALLBACK_POLL_SECONDS > 5 * 60
+    assert agents.CONNECTED_WITHIN_SECONDS == agents.FALLBACK_POLL_SECONDS + 90
+
+
 class FakeRuntime:
     """Stands in for the wheel's patron credential vault."""
 
@@ -145,14 +159,52 @@ async def test_an_unpaired_npub_is_refused(monkeypatch):
         await s.resolve("npub1stranger", None)
 
 
-async def test_nothing_is_queued_for_an_absent_agent():
+async def test_nothing_is_queued_for_an_absent_agent(monkeypatch):
     """A chart command is only meaningful now. Timing out is correct, and
     the row is removed so it cannot surface later on reconnect."""
     neon = FakeNeon({"rows": [{"id": "r1"}]})
     s = AgentStore(neon_vault=neon, runtime=FakeRuntime())
+
+    async def no_wake(agent_id, runtime):
+        return False
+    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_wake", no_wake)
     with pytest.raises(TimeoutError):
         await s.send("offline", "read", timeout=0.05)
     assert any(sql.startswith("DELETE") for sql in neon.sql)
+
+
+async def test_enqueueing_publishes_a_wake_and_still_waits_when_publish_fails(monkeypatch):
+    """The command is the row. A missed ping is a warning, not a failed send
+    before the wait even starts - the wait still times out on its own."""
+    published: list[str] = []
+
+    async def refused(agent_id, runtime):
+        published.append(agent_id)
+        return False
+
+    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_wake", refused)
+    neon = FakeNeon({"rows": [{"id": "r1"}]})
+    s = AgentStore(neon_vault=neon, runtime=FakeRuntime())
+    with pytest.raises(TimeoutError):
+        await s.send("a1", "read", timeout=0.05)
+    assert published == ["a1"]
+    assert any("INSERT" in sql for sql in neon.sql)
+    assert any(sql.startswith("DELETE") for sql in neon.sql)
+
+
+async def test_next_for_claims_once_and_returns_at_once():
+    """The poll is a single claim, not a timed loop."""
+    neon = FakeNeon({"rows": [{"id": "c1", "command": "read"}]})
+    s = AgentStore(neon_vault=neon, runtime=FakeRuntime())
+    claimed = await s.next_for("a1")
+    assert claimed == {"id": "c1", "command": "read"}
+    assert len(neon.sql) == 1
+    assert "FOR UPDATE SKIP LOCKED" in neon.sql[0]
+
+    empty = FakeNeon({"rows": []})
+    s = AgentStore(neon_vault=empty, runtime=FakeRuntime())
+    assert await s.next_for("a1") is None
+    assert len(empty.sql) == 1
 
 
 async def test_the_store_needs_a_real_vault_not_the_accessor():

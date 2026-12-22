@@ -74,6 +74,15 @@ class FakeStore:
     async def authenticate(self, agent_id, secret):
         return self.displays[0] if (agent_id, secret) == ("a1", "s1") else None
 
+    async def touch(self, agent_id):
+        self.touched = getattr(self, "touched", []) + [agent_id]
+
+    async def next_for(self, agent_id):
+        return getattr(self, "queued", None)
+
+    async def collect(self, code):
+        return ("a1", "s1") if code == "ABC234" else None
+
     async def keep_capture(self, agent_id, data_url, symbol="", scale=None):
         if getattr(self, "no_cipher", False):
             raise RuntimeError("no cipher")
@@ -154,6 +163,16 @@ async def test_a_proven_caller_sees_their_displays(monkeypatch, billing):
     use(monkeypatch, FakeStore())
     result = await call("agent_status")
     assert result.structured_content["displays"][0]["label"] == "desk"
+
+
+async def test_an_idle_display_seen_two_minutes_ago_is_still_connected(monkeypatch, billing):
+    """Wake-capable agents poll on a fallback longer than five minutes, so
+    two minutes of quiet is not offline."""
+    idle = Agent(agent_id="a1", npub=NPUB, label="desk", secret="",
+                 last_seen=time.time() - 120)
+    use(monkeypatch, FakeStore(displays=[idle]))
+    result = await call("agent_status")
+    assert result.structured_content["displays"][0]["connected"] is True
 
 
 async def test_forget_removes_the_display(monkeypatch, billing):
@@ -524,6 +543,28 @@ def test_an_offline_display_is_reported_not_queued(monkeypatch):
     assert fake.to == []
 
 
+def test_an_idle_display_seen_two_minutes_ago_is_not_refused_as_offline(monkeypatch):
+    fake = ForwardingStore(displays=[
+        Agent(agent_id="a1", npub=NPUB, label="desk", secret="", last_seen=time.time()),
+        Agent(agent_id="a2", npub=NPUB, label="Mac Mini", secret="",
+              last_seen=time.time() - 120),
+    ])
+    r = forward(fake, monkeypatch, display="Mac Mini", cmd="read")
+    assert r.status_code == 200
+    assert fake.to == [("a2", "read")]
+
+
+def test_a_display_silent_past_the_connected_window_is_offline(monkeypatch):
+    from chartremotely_mcp.agents import CONNECTED_WITHIN_SECONDS
+    fake = ForwardingStore(displays=[
+        Agent(agent_id="a1", npub=NPUB, label="desk", secret="", last_seen=time.time()),
+        Agent(agent_id="a2", npub=NPUB, label="Mac Mini", secret="",
+              last_seen=time.time() - CONNECTED_WITHIN_SECONDS - 1),
+    ])
+    r = forward(fake, monkeypatch, display="Mac Mini", cmd="read")
+    assert r.status_code == 503 and fake.to == []
+
+
 def test_the_callers_own_name_sends_it_back_to_run_itself(monkeypatch):
     fake = ForwardingStore()
     r = forward(fake, monkeypatch, display="DESK", cmd="read")
@@ -578,3 +619,73 @@ def test_a_malformed_forward_is_refused_before_anything_is_sent(monkeypatch, bod
     fake = ForwardingStore()
     r = forward(fake, monkeypatch, **body)
     assert r.status_code == 400 and fake.to == []
+
+
+# -- immediate poll and the wake contract --------------------------------------
+
+WAKE = {
+    "kind": 24101,
+    "tag": "d",
+    "topic": "chartremotely-wake",
+    "relays": ["wss://relay.example"],
+    "fallback_poll_seconds": 360,
+    "connected_within_seconds": 450,
+    "filter": {"kinds": [24101], "authors": ["ab" * 32], "#d": ["a1"]},
+}
+
+
+@pytest.fixture
+def wake_details(monkeypatch):
+    async def details(agent_id, runtime):
+        return {**WAKE, "agent_id": agent_id}
+    monkeypatch.setattr(server.wake, "details_for", details)
+
+
+def test_poll_returns_at_once_with_wake_details_when_nothing_is_queued(
+        monkeypatch, wake_details):
+    fake = FakeStore()
+    use(monkeypatch, fake)
+    started = time.time()
+    with TestClient(server.mcp.http_app()) as client:
+        r = client.post("/agent/poll", json={"agent_id": "a1", "secret": "s1"})
+    assert time.time() - started < 2
+    assert r.status_code == 200
+    body = r.json()
+    assert "command" not in body and "id" not in body
+    assert body["wake"]["kind"] == 24101
+    assert body["wake"]["filter"]["#d"] == ["a1"]
+    assert fake.touched == ["a1"]
+
+
+def test_poll_returns_a_queued_command_in_the_old_shape_plus_wake(
+        monkeypatch, wake_details):
+    fake = FakeStore()
+    fake.queued = {"id": "c1", "command": "set PLTR | daily"}
+    use(monkeypatch, fake)
+    with TestClient(server.mcp.http_app()) as client:
+        r = client.post("/agent/poll", json={"agent_id": "a1", "secret": "s1"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["id"] == "c1" and body["command"] == "set PLTR | daily"
+    assert body["wake"]["kind"] == 24101
+
+
+def test_a_stranger_cannot_poll(monkeypatch, wake_details):
+    fake = FakeStore()
+    use(monkeypatch, fake)
+    with TestClient(server.mcp.http_app()) as client:
+        r = client.post("/agent/poll", json={"agent_id": "a1", "secret": "guess"})
+    assert r.status_code == 403
+    assert getattr(fake, "touched", []) == []
+
+
+def test_collect_returns_wake_details_once_paired(monkeypatch, wake_details):
+    use(monkeypatch, FakeStore())
+    with TestClient(server.mcp.http_app()) as client:
+        waiting = client.post("/agent/collect", json={"code": "ZZZZZZ"})
+        paired = client.post("/agent/collect", json={"code": "ABC234"})
+    assert waiting.json() == {"paired": False}
+    body = paired.json()
+    assert body["paired"] is True and body["agent_id"] == "a1" and body["secret"] == "s1"
+    assert body["wake"]["kind"] == 24101
+    assert body["wake"]["fallback_poll_seconds"] == 360
