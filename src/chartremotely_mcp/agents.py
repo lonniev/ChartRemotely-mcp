@@ -7,8 +7,9 @@ call and an agent's open poll can land on different ones.
 
 Two properties hold throughout:
 
-* **Agents dial out.** Nothing here ever connects to a patron. Agents open
-  a connection and wait, so no patron needs an open port.
+* **Agents dial out.** Nothing here ever connects to a patron. Agents
+  poll for work and subscribe to a Nostr wake ping, so no patron needs
+  an open port.
 * **Commands are opaque.** The operator does not parse or rewrite them. The
   agent decides what is in its vocabulary, so a compromised operator cannot
   widen the surface.
@@ -30,6 +31,13 @@ COMMAND_TIMEOUT_SECONDS = 45
 #: How long a command forwarded from one display to another may take. Shorter
 #: than a relayed tool call's, because a Siri Shortcut is waiting on it.
 FORWARD_TIMEOUT_SECONDS = 25
+#: How often a wake-capable agent polls when no Nostr ping arrives. Longer
+#: than Neon NewEngland's five-minute autosuspend, so an idle fleet lets
+#: the database sleep.
+FALLBACK_POLL_SECONDS = 360
+#: ``last_seen`` younger than this counts as connected: the fallback plus
+#: ninety seconds of slack, so a healthy idle agent is not treated as gone.
+CONNECTED_WITHIN_SECONDS = FALLBACK_POLL_SECONDS + 90
 #: How long a kept capture lives. Four hours, so a morning's looks at one
 #: symbol have time to gather into a small set before the first of them goes.
 CAPTURE_TTL_SECONDS = 4 * 60 * 60
@@ -151,12 +159,14 @@ class Agent:
     paired_at: float = field(default_factory=time.time)
     last_seen: float = 0.0
 
-    def connected(self, within: float = 90.0) -> bool:
-        """Whether an agent is currently holding a poll open.
+    def connected(self, within: float = CONNECTED_WITHIN_SECONDS) -> bool:
+        """Whether an agent has been heard from recently enough to try.
 
         Derived from the last poll rather than tracked as state: a dropped
         connection is indistinguishable from a slow one, and only recency
-        answers the question a caller actually has.
+        answers the question a caller actually has. Under Nostr push-wake
+        a healthy idle agent polls on wake or on the slow fallback, so the
+        window covers that fallback rather than the old 25-second hold.
         """
         return (time.time() - self.last_seen) < within
 

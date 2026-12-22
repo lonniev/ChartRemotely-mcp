@@ -39,8 +39,7 @@ from tollbooth.tool_identity import (
     ToolIdentity,
 )
 
-from chartremotely_mcp import __version__, agents, displays, snapshot
-from chartremotely_mcp.config import get_settings
+from chartremotely_mcp import __version__, agents, displays, snapshot, wake
 from chartremotely_mcp.store import AgentStore, AmbiguousDisplay, KeptSymbol, NoSuchDisplay
 
 logger = logging.getLogger(__name__)
@@ -234,8 +233,8 @@ tool = register_standard_tools(
 )
 
 # Durable, on the Neon schema the Authority wired during onboarding. It has
-# to be: instances recycle, and a tool call and an agent's open poll can
-# land on different ones - so the database is both registry and message bus.
+# to be: instances recycle, and a tool call and an agent's poll can land
+# on different ones - so the database is both registry and message bus.
 _STORE: AgentStore | None = None
 
 
@@ -563,14 +562,19 @@ async def agent_collect(request: Request) -> JSONResponse:
     if claimed is None:
         return JSONResponse({"paired": False})
     agent_id, secret = claimed
-    return JSONResponse({"paired": True, "agent_id": agent_id, "secret": secret})
+    return JSONResponse({"paired": True, "agent_id": agent_id, "secret": secret,
+                         "wake": await wake.details_for(agent_id, runtime)})
 
 
 @mcp.custom_route("/agent/poll", methods=["POST"])
 async def agent_poll(request: Request) -> JSONResponse:
-    """Held open until a command arrives or the window closes.
+    """Claim a waiting command, or answer empty, without holding the request.
 
-    This is the whole reason a patron needs no open port.
+    An idle agent is woken by a Nostr ping and then polls once. The
+    response still carries ``id`` and ``command`` when work is waiting, so
+    an agent that has not yet learned the wake contract keeps working.
+    ``wake`` is always present so a paired agent can refresh relays and
+    the operator key without a second round trip.
     """
     body = await request.json()
     db = await store()
@@ -578,8 +582,10 @@ async def agent_poll(request: Request) -> JSONResponse:
     if agent is None:
         return JSONResponse({"error": "unknown agent"}, status_code=403)
     await db.touch(agent.agent_id)
-    command = await db.next_for(agent.agent_id, get_settings().agent_poll_seconds)
-    return JSONResponse(command or {})
+    command = await db.next_for(agent.agent_id)
+    payload = dict(command or {})
+    payload["wake"] = await wake.details_for(agent.agent_id, runtime)
+    return JSONResponse(payload)
 
 
 @mcp.custom_route("/agent/snapshot", methods=["POST"])

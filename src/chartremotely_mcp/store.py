@@ -8,10 +8,11 @@ Two separate problems, both fixed by moving to the database:
 
 * **Recycling.** Instances come and go. A registry in a Python dict goes
   with them.
-* **Fan-out.** A tool call and an agent's open poll can land on different
+* **Fan-out.** A tool call and an agent's poll can land on different
   instances. An in-memory queue can never connect them, so the database
-  is the message bus - a command is a row, and whichever instance holds
-  the agent's poll claims it.
+  is the message bus - a command is a row, and the agent's next poll
+  claims it. A Nostr wake ping tells an idle agent to poll; the row is
+  still the command.
 
 The Neon handle is the one the wheel already uses for pricing and vaults;
 the Authority wires it during onboarding, so there is no connection string
@@ -32,7 +33,7 @@ import secrets
 import time
 from typing import Any, NamedTuple
 
-from chartremotely_mcp import displays
+from chartremotely_mcp import displays, wake
 from chartremotely_mcp.agents import (
     CAPTURE_TTL_SECONDS,
     CAPTURES_PER_SYMBOL,
@@ -52,8 +53,6 @@ from chartremotely_mcp.agents import (
 #: How often a waiting caller re-reads its command row. Small enough to feel
 #: immediate on a voice command, large enough not to hammer the database.
 RESULT_POLL_SECONDS = 0.4
-#: How often a polling agent re-checks for work within one held-open request.
-CLAIM_POLL_SECONDS = 0.7
 
 
 class KeptPicture(NamedTuple):
@@ -476,6 +475,10 @@ class AgentStore:
         if not rows:
             raise RuntimeError("could not queue the command")
         request_id = rows[0]["id"]
+        # Best-effort: a missed ping leaves the row for the agent's next
+        # poll. Enqueueing has already succeeded, so a relay failure must
+        # not raise.
+        await wake.publish_wake(agent_id, self._runtime)
 
         deadline = time.time() + timeout
         try:
@@ -492,21 +495,23 @@ class AgentStore:
             await self._neon._execute(
                 f"DELETE FROM {self._t('chart_commands')} WHERE id = $1", [request_id])
 
-    async def next_for(self, agent_id: str, timeout: float) -> dict | None:
-        """Claim the oldest unclaimed command for an agent, if one arrives."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            result = await self._neon._execute(
-                f"UPDATE {self._t('chart_commands')} SET claimed_at = now() "
-                "WHERE id = ("
-                f"    SELECT id FROM {self._t('chart_commands')} "
-                "    WHERE agent_id = $1 AND claimed_at IS NULL "
-                "    ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
-                ") RETURNING id, command", [agent_id])
-            rows = result.get("rows", [])
-            if rows:
-                return {"id": str(rows[0]["id"]), "command": rows[0]["command"]}
-            await asyncio.sleep(CLAIM_POLL_SECONDS)
+    async def next_for(self, agent_id: str) -> dict | None:
+        """Claim the oldest unclaimed command for an agent, if one is waiting.
+
+        A single check: the HTTP poll returns at once, empty or not. An
+        idle agent is woken by a Nostr ping rather than by holding this
+        request open.
+        """
+        result = await self._neon._execute(
+            f"UPDATE {self._t('chart_commands')} SET claimed_at = now() "
+            "WHERE id = ("
+            f"    SELECT id FROM {self._t('chart_commands')} "
+            "    WHERE agent_id = $1 AND claimed_at IS NULL "
+            "    ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
+            ") RETURNING id, command", [agent_id])
+        rows = result.get("rows", [])
+        if rows:
+            return {"id": str(rows[0]["id"]), "command": rows[0]["command"]}
         return None
 
     async def deliver(self, request_id: str, reply: str) -> bool:
