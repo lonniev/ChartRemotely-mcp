@@ -12,7 +12,7 @@ Requires-Dist: httpx>=0.27.0
 Requires-Dist: pydantic>=2.0.0
 Requires-Dist: pydantic-settings>=2.0.0
 Requires-Dist: python-dotenv>=1.0.0
-Requires-Dist: tollbooth-dpyc[nostr]==0.139.0
+Requires-Dist: tollbooth-dpyc[nostr,telemetry]==0.141.0
 Provides-Extra: dev
 Requires-Dist: ruff>=0.16.0; extra == "dev"
 Requires-Dist: pytest>=8.0; extra == "dev"
@@ -27,6 +27,13 @@ monitor anywhere by voice or by tool call.
 
 The operator never touches a broker API and never drives a GUI itself. It
 pairs agents, bills per request, and relays a narrow vocabulary.
+
+An idle agent does not hold an HTTP poll open. When a command is queued
+the operator publishes a signed Nostr wake ping (kind 24101) naming the
+target `agent_id`; the agent then polls once. `POST /agent/poll` answers
+at once. The ping carries no command and no secret. Details of the
+subscription, verification rules, and the idle fallback are in
+[PROTOCOL.md](PROTOCOL.md#nostr-push-wake).
 
 ## Why this exists
 
