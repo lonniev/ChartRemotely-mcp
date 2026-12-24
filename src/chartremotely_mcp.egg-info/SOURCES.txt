@@ -29,12 +29,16 @@ uv.lock
 .github/workflows/release.yml
 changelog.d/README.md
 changelog.d/changed-dpyc-listing.md
+changelog.d/changed-mcp-registry-namespace.md
+changelog.d/changed-nostr-push-wake.md
 changelog.d/changed-tollbooth-dpyc-0.133.0.md
 changelog.d/changed-tollbooth-dpyc-0.133.1.md
 changelog.d/changed-tollbooth-dpyc-0.135.0.md
 changelog.d/changed-tollbooth-dpyc-0.138.0.md
 changelog.d/changed-tollbooth-dpyc-0.139.0.md
+changelog.d/changed-tollbooth-dpyc-0.141.0.md
 changelog.d/changed-tollbooth-web-4.10.0.md
+changelog.d/changed-tollbooth-web-4.13.0.md
 changelog.d/changed-tollbooth-web-4.6.0.md
 changelog.d/changed-tollbooth-web-4.8.0.md
 changelog.d/changed-tollbooth-web-4.9.0.md
@@ -106,6 +110,7 @@ src/chartremotely_mcp/displays.py
 src/chartremotely_mcp/server.py
 src/chartremotely_mcp/snapshot.py
 src/chartremotely_mcp/store.py
+src/chartremotely_mcp/wake.py
 src/chartremotely_mcp.egg-info/PKG-INFO
 src/chartremotely_mcp.egg-info/SOURCES.txt
 src/chartremotely_mcp.egg-info/dependency_links.txt
@@ -117,3 +122,4 @@ tests/test_agents.py
 tests/test_changelog.py
 tests/test_displays.py
 tests/test_tools.py
+tests/test_wake.py
