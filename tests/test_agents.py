@@ -20,27 +20,11 @@ def test_pairing_code_avoids_ambiguous_glyphs():
     assert not set(code) & set("01IO")
 
 
-def test_connected_is_derived_from_the_last_poll():
-    """A dropped connection is indistinguishable from a slow one, so only
-    recency answers the question a caller actually has."""
+def test_legacy_poll_and_connected_constants_are_gone():
+    assert not hasattr(agents, "FALLBACK_POLL_SECONDS")
+    assert not hasattr(agents, "CONNECTED_WITHIN_SECONDS")
     agent = agents.Agent(agent_id="a1", npub="npub1x", label="wall", secret="")
-    assert not agent.connected()
-    agent.last_seen = time.time()
-    assert agent.connected()
-
-
-def test_an_idle_wake_capable_agent_stays_connected_across_the_fallback():
-    """A healthy idle agent polls on wake or on the slow fallback, not every
-    25 seconds. Ninety seconds of quiet is no longer evidence it is gone."""
-    agent = agents.Agent(agent_id="a1", npub="npub1x", label="wall", secret="")
-    agent.last_seen = time.time() - 120
-    assert agent.connected()
-    agent.last_seen = time.time() - (agents.FALLBACK_POLL_SECONDS + 1)
-    assert agent.connected(), "the fallback plus slack still counts as live"
-    agent.last_seen = time.time() - (agents.CONNECTED_WITHIN_SECONDS + 1)
-    assert not agent.connected()
-    assert agents.FALLBACK_POLL_SECONDS > 5 * 60
-    assert agents.CONNECTED_WITHIN_SECONDS == agents.FALLBACK_POLL_SECONDS + 90
+    assert not hasattr(agent, "connected")
 
 
 class FakeRuntime:
@@ -159,37 +143,71 @@ async def test_an_unpaired_npub_is_refused(monkeypatch):
         await s.resolve("npub1stranger", None)
 
 
+async def _ok_wake(agent_id, runtime, *, timeout):
+    return None
+
+
 async def test_nothing_is_queued_for_an_absent_agent(monkeypatch):
     """A chart command is only meaningful now. Timing out is correct, and
     the row is removed so it cannot surface later on reconnect."""
     neon = FakeNeon({"rows": [{"id": "r1"}]})
     s = AgentStore(neon_vault=neon, runtime=FakeRuntime())
 
-    async def no_wake(agent_id, runtime):
-        return False
-    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_wake", no_wake)
+    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_command_wake", _ok_wake)
     with pytest.raises(TimeoutError):
         await s.send("offline", "read", timeout=0.05)
     assert any(sql.startswith("DELETE") for sql in neon.sql)
 
 
-async def test_enqueueing_publishes_a_wake_and_still_waits_when_publish_fails(monkeypatch):
-    """The command is the row. A missed ping is a warning, not a failed send
-    before the wait even starts - the wait still times out on its own."""
-    published: list[str] = []
+async def test_enqueueing_publishes_a_wake_with_the_command_timeout(monkeypatch):
+    published: list[tuple[str, float]] = []
 
-    async def refused(agent_id, runtime):
-        published.append(agent_id)
-        return False
+    async def record(agent_id, runtime, *, timeout):
+        published.append((agent_id, timeout))
 
-    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_wake", refused)
+    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_command_wake", record)
     neon = FakeNeon({"rows": [{"id": "r1"}]})
     s = AgentStore(neon_vault=neon, runtime=FakeRuntime())
     with pytest.raises(TimeoutError):
         await s.send("a1", "read", timeout=0.05)
-    assert published == ["a1"]
+    assert published == [("a1", 0.05)]
     assert any("INSERT" in sql for sql in neon.sql)
     assert any(sql.startswith("DELETE") for sql in neon.sql)
+
+
+async def test_a_wake_that_reaches_zero_relays_fails_before_the_wait(monkeypatch):
+    """Do not sit on the 45-second timeout when the agent cannot be woken.
+    The row is still deleted so a late poll cannot claim a stale command."""
+    started = time.time()
+
+    async def refused(agent_id, runtime, *, timeout):
+        raise ValueError("wake reached zero relays")
+
+    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_command_wake", refused)
+    neon = FakeNeon({"rows": [{"id": "r1"}]})
+    s = AgentStore(neon_vault=neon, runtime=FakeRuntime())
+    with pytest.raises(ValueError, match="zero relays"):
+        await s.send("a1", "read", timeout=45)
+    assert time.time() - started < 2
+    assert any("INSERT" in sql for sql in neon.sql)
+    assert any(sql.startswith("DELETE") for sql in neon.sql)
+
+
+async def test_send_does_not_inspect_last_seen_before_queueing(monkeypatch):
+    """store.send never looks at last_seen. Commands go to Nostr wake and
+    the timeout, even for a display that has never polled."""
+    published: list[str] = []
+
+    async def record(agent_id, runtime, *, timeout):
+        published.append(agent_id)
+
+    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_command_wake", record)
+    neon = FakeNeon({"rows": [{"id": "r1"}]})
+    s = AgentStore(neon_vault=neon, runtime=FakeRuntime())
+    with pytest.raises(TimeoutError):
+        await s.send("never-seen", "read", timeout=0.05)
+    assert published == ["never-seen"]
+    assert any("INSERT" in sql for sql in neon.sql)
 
 
 async def test_next_for_claims_once_and_returns_at_once():
@@ -248,15 +266,16 @@ async def test_schema_adds_collected_at_to_an_existing_table():
     assert any("ADD COLUMN IF NOT EXISTS collected_at" in sql for sql in neon.sql)
 
 
-async def test_a_shared_name_goes_to_the_live_display(monkeypatch):
+async def test_a_shared_name_goes_to_the_newest_last_seen(monkeypatch):
     """Re-pairing leaves the old row behind under the same name; a command
-    must reach the machine that is actually listening."""
+    goes to the display heard from most recently."""
     s = store()
-    stale = agents.Agent(agent_id="old", npub="npub1x", label="display", secret="")
-    live = agents.Agent(agent_id="new", npub="npub1x", label="display", secret="",
-                        last_seen=time.time())
+    stale = agents.Agent(agent_id="old", npub="npub1x", label="display", secret="",
+                         last_seen=time.time() - 60)
+    newer = agents.Agent(agent_id="new", npub="npub1x", label="display", secret="",
+                         last_seen=time.time())
 
-    async def both(npub): return [stale, live]
+    async def both(npub): return [stale, newer]
     monkeypatch.setattr(s, "for_npub", both)
     assert (await s.resolve("npub1x", "display")).agent_id == "new"
 
@@ -563,9 +582,22 @@ async def test_a_display_is_found_by_its_normalised_name_or_its_id(monkeypatch):
     assert caught.value.names == ["Mac Mini", "desk"]
 
 
-async def test_twins_with_no_single_live_one_are_refused_not_guessed(monkeypatch):
+async def test_twins_with_the_same_last_seen_are_refused_not_guessed(monkeypatch):
     s = store()
     twins = [agents.Agent(agent_id=i, npub="n", label="desk", secret="") for i in ("a1", "a2")]
+
+    async def mine(npub): return twins
+    monkeypatch.setattr(s, "for_npub", mine)
+    with pytest.raises(AmbiguousDisplay, match=r"desk \(a1\), desk \(a2\)"):
+        await s.resolve("n", "Desk")
+
+
+async def test_twins_seen_at_the_same_instant_are_refused_not_guessed(monkeypatch):
+    """Newest last_seen decides only when it is unique. A tie stays ambiguous."""
+    s = store()
+    now = time.time()
+    twins = [agents.Agent(agent_id=i, npub="n", label="desk", secret="", last_seen=now)
+             for i in ("a1", "a2")]
 
     async def mine(npub): return twins
     monkeypatch.setattr(s, "for_npub", mine)
@@ -607,7 +639,7 @@ async def test_a_loose_name_that_finds_several_is_refused_with_them(monkeypatch)
     assert "mac mini (a1), mac studio (a2)" in str(caught.value)
 
 
-async def test_of_several_loose_hits_the_one_live_display_is_meant(monkeypatch):
+async def test_of_several_loose_hits_the_newest_last_seen_is_meant(monkeypatch):
     s = store()
     owned = _owned(s, monkeypatch, ("a1", "mac mini"), ("a2", "mac studio"), live=("a2",))
     assert await s.resolve("n", "mac") is owned["a2"]

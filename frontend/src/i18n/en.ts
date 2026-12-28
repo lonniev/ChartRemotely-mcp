@@ -171,8 +171,7 @@ export const en = {
   "views.screens.open": "Open {{picture}} full screen",
   "views.screens.pair": "Pair a screen",
   "views.screens.yours": "Your screens",
-  "views.screens.connected": "Connected",
-  "views.screens.offline": "Offline",
+  "views.screens.neverSeen": "Never seen",
   "views.screens.shootOf": "Take a picture of {{name}}",
   "views.screens.shoot": "Take a picture",
   "views.screens.examples": "How this page fills up",
@@ -203,7 +202,7 @@ export const en = {
   "views.profile.namePlaceholder": "Name, e.g. Desk",
   "views.profile.pairing": "Pairing…",
   "views.profile.pair": "Pair",
-  "views.profile.paired": "Paired {{name}}. It shows as connected once its relay is running.",
+  "views.profile.paired": "Paired {{name}}. Last seen updates when the agent next polls.",
   "views.profile.shortcut": "Get the Siri Shortcut",
 
   // ─── lib: counts, times, the service's answers, and quotes while a picture loads ───

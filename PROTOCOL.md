@@ -58,10 +58,10 @@ The patron proves a machine is theirs. They never hand over access to it.
 
 ```
 agent                                   operator
-  |--- subscribe to wake pings ----------->|   (Nostr relays; idle)
+  |--- subscribe to wake events ---------->|   (Nostr relays; idle)
   |                                        |
   |   command queued                       |
-  |<-- kind 24101 wake ping ---------------|   (no command, no secret)
+  |<-- kind 30078 wake --------------------|   (no command, no secret)
   |--- POST /agent/poll ------------------->|
   |<-- {id, "set PLTR | scalp", wake} -----|   (after debiting the npub)
   |--- {id, "Showing PLTR at scalp.",      |
@@ -77,31 +77,36 @@ and returns at once:
 - work waiting: `{"id": "<uuid>", "command": "<opaque>", "wake": { ... }}`
 - nothing waiting: `{"wake": { ... }}`
 
-An agent that still looks only at `command` keeps working. Until it
-subscribes to wake pings it must pause between empty polls; the operator
-no longer holds the request open.
+An agent that still looks only at `command` keeps working. There is no
+fallback poll interval: idle agents wait on the relay subscription.
 
 ## Nostr push-wake
 
-The contract the follow-up `ChartRemotely-agent` change implements.
+Signing, verification, and relay fan-out live in `tollbooth.wake`
+(`tollbooth-dpyc==0.148.0`). ChartRemotely only names the topic, the
+public payload, and the subscription details returned to agents.
 
 ### Event
 
 | | |
 |---|---|
-| Kind | `24101` (NIP-01 ephemeral, `20000`–`29999`) |
+| Kind | `30078` (NIP-78, parameterized-replaceable) |
 | Author | this operator's key, derived from `TOLLBOOTH_NOSTR_OPERATOR_NSEC` |
-| Tags | `["d", "<agent_id>"]`, `["t", "chartremotely-wake"]` |
-| Content | empty string. Never a command, never a secret, never a reply |
-| Relays | `TOLLBOOTH_NOSTR_RELAYS` when set (comma-separated `wss://` URLs); otherwise the DPYC relay set from `tollbooth.relay_registry` (Oracle `get_relays`, published `relays.json` if the Oracle is silent) |
+| Tags | `["d", "chartremotely:<agent_id>"]`, `["t", "chartremotely-wake"]`, `["expiration", "<unix>"]` |
+| Content | compact JSON `{"reason":"command_queued"}`. Public on the relays. Never a command, ticker, npub, secret, or reply |
+| Relays | `TOLLBOOTH_NOSTR_RELAYS` when set (comma-separated `wss://` URLs); otherwise the DPYC relay set from `tollbooth.relay_registry` |
 
 The operator signs with the same nsec it already uses for Secure Courier
-and the vault cipher (`pynostr`, via `tollbooth-dpyc[nostr]`). Publish
-uses `tollbooth.nostr_profile.publish_event` (NIP-20 `OK`). A publish
-failure is logged; the command stays in `chart_commands`.
+and the vault cipher. Publish uses `tollbooth.wake.publish_wake`.
+`expires_at` is now plus the command timeout (45 seconds for a tool call,
+25 for `/agent/forward`, 10 for the follow-up read after a live snapshot).
 
-Ephemeral kinds are not stored. An agent that was disconnected when the
-ping was sent must poll: on reconnect, and on the fallback interval.
+If `publish_wake` reaches zero relays, enqueueing fails immediately. A
+paid tool rolls the debit back instead of waiting out the timeout. The
+queued row is deleted either way.
+
+Kind 30078 is stored and replaceable per `(author, kind, d)`. An agent
+that reconnects can read the latest unexpired wake for its topic.
 
 ### Subscription details
 
@@ -110,43 +115,46 @@ successful `/agent/poll`:
 
 ```
 {
-  "kind": 24101,
-  "tag": "d",
-  "topic": "chartremotely-wake",
+  "kind": 30078,
+  "topic": "chartremotely:<agent_id>",
+  "tag": "chartremotely-wake",
   "relays": ["wss://…", "..."],
   "operator_pubkey": "<64 hex chars>",
   "operator_npub": "npub1…",
   "authors": ["<operator_pubkey>"],
   "filter": {
-    "kinds": [24101],
+    "kinds": [30078],
     "authors": ["<operator_pubkey>"],
-    "#d": ["<agent_id>"]
-  },
-  "fallback_poll_seconds": 360,
-  "connected_within_seconds": 450
+    "#d": ["chartremotely:<agent_id>"],
+    "limit": 1
+  }
 }
 ```
 
 If the operator cannot derive its public key, `operator_pubkey`,
 `authors`, and `filter` are omitted. An agent that cannot name the
-signer must not treat a ping as authentic.
+signer must not treat a wake as authentic.
+
+The default listen set drops `relay.snort.social` (short idle timeout).
+An explicit `TOLLBOOTH_NOSTR_RELAYS` override is passed through.
 
 There is no separate config endpoint. Collect delivers the subscription
 at pairing; poll refreshes relays and keys without another round trip.
 
 ### Agent verification
 
-On each relay event the agent accepts a wake only when all of these hold:
+On each relay event the agent accepts a wake only when
+`tollbooth.wake.verify_wake` (or the same checks) succeeds:
 
-1. `kind` is `24101`
+1. `kind` is `30078`
 2. `pubkey` equals `operator_pubkey` from the latest `wake` object
 3. the Schnorr signature verifies over the recomputed event id (NIP-01)
-4. tags include `["d", "<this agent's agent_id>"]`
-5. `created_at` is at most 60 seconds in the future and at most 120
-   seconds in the past
+4. tags include `["d", "chartremotely:<this agent's agent_id>"]`
+5. NIP-40 `expiration` is still in the future
 
-Content is ignored. A matching event means "poll now", never "run this".
-A forged or mis-tagged event is dropped.
+A matching event means "poll now", never "run this". The payload is
+public coordination metadata only. A forged, expired, or mis-tagged
+event is dropped.
 
 ### Idle behaviour the operator expects
 
@@ -154,32 +162,28 @@ A wake-capable agent:
 
 - keeps a relay subscription open with `filter` above
 - on a verified wake, `POST /agent/poll` once and runs any command
-- otherwise polls at most once every `fallback_poll_seconds` (360),
-  which is longer than Neon NewEngland's five-minute autosuspend
-- on relay reconnect, polls once in case a ping was missed
+- on relay reconnect, reads or receives the latest unexpired wake and
+  polls once in case a signal arrived while it was gone
 
-A command is only meaningful now. If the ping is missed and the agent
-does not poll before the caller times out (45 seconds for a tool call,
-25 for `/agent/forward`), the row is deleted and the caller is refunded
-or told the display did not answer.
+There is no `fallback_poll_seconds`. A command is only meaningful now.
+If the agent does not poll before the caller times out (45 seconds for a
+tool call, 25 for `/agent/forward`), the row is deleted and the caller
+is refunded or told the display did not answer.
 
-## Online status
+## Last seen
 
-`last_seen` is written on every authenticated `/agent/poll`.
-`Agent.connected()` is true when `last_seen` is younger than
-`connected_within_seconds` (450: the 360-second fallback plus 90 seconds
-of slack).
+`last_seen` is written on every authenticated `/agent/poll`. Idle agents
+no longer heartbeat, so `last_seen` is a record of the last poll, not a
+live connected flag.
 
-That window is what `chart_agent_status` reports, what
-`/agent/forward` uses to refuse an offline target with 503, and what
-picks the live display when several share a name. A healthy idle
-wake-capable agent that last polled on the fallback is still connected.
-A machine silent past 450 seconds is offline: forward fails fast, and a
-tool call still waits out the command timeout if it was already queued
-against a display that then went quiet.
+`chart_agent_status` reports `last_seen` as an ISO-8601 UTC timestamp,
+or `null` if the display has never polled. The `connected` field is
+gone.
 
-The 90-second window belonged to the 25-second hold. Keeping it would
-mark every idle wake-capable agent offline.
+Commands do not consult `last_seen`. A tool call or `/agent/forward`
+queues the command, publishes the wake, and waits out the timeout.
+When several displays share a name, the one with the newest unique
+`last_seen` is chosen; a tie is refused with the candidates.
 
 ## Metering
 
@@ -208,7 +212,8 @@ owner's displays only — by agent_id, or by a loosely matched name (see
 "Naming a display") — relays `cmd` opaque, and returns `{display, reply}`.
 `{self: true}` means the name is the caller's own and it runs the command
 itself. 404 carries the owner's names (`displays`), 409 the displays the name
-could mean (`candidates`), 503 an offline target, 504 no answer. Unmetered.
+could mean (`candidates`), 503 a wake that reached no relay, 504 no answer.
+Unmetered.
 
 ## Naming a display
 
@@ -223,15 +228,15 @@ tried in order and the first that finds anything decides:
 4. the start of the name ("macm");
 5. rules 2 and 3 on American Soundex codes, word by word ("mack meeny").
 
-One hit is the display. Several: the one live display among them, if exactly
-one is live; otherwise refused with the candidates. None: refused with the
+One hit is the display. Several: the one with the newest unique
+`last_seen`; a tie is refused with the candidates. None: refused with the
 owner's names. Deterministic, no model.
 
 ## Failure modes worth naming
 
 | | |
 |---|---|
-| Agent offline | `show_chart` fails fast and refunds. It does not queue: a chart command is only meaningful now |
+| Agent silent | The command is queued and woken. If nothing answers before the timeout, the caller is refunded |
 | Agent refuses | Out-of-vocabulary requests return the agent's refusal text, unmetered |
 | Operator down | The patron's agent still works locally. Nothing about the local install depends on the operator |
-| Wake publish fails | The command stays queued until the caller times out. The enqueue itself succeeds |
+| Wake reaches zero relays | Enqueueing fails immediately and a paid tool refunds. The command row is deleted |

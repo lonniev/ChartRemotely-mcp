@@ -28,7 +28,8 @@ export interface KeptSymbol {
 export interface Display {
   label: string;
   agent_id: string;
-  connected: boolean;
+  /** ISO-8601 UTC of the last authenticated poll, or null if it has never polled. */
+  last_seen: string | null;
   /** Symbols with captures from the last four hours, most recently captured first. */
   kept?: KeptSymbol[];
 }
@@ -58,7 +59,7 @@ export async function pairDisplay(code: string, label: string): Promise<Display>
   const r = await callTool<{ display?: string; agent_id?: string } & Failure>("pair_agent", { code, label });
   const err = failed(r);
   if (err) throw new Error(err);
-  return { label: r.display ?? label, agent_id: r.agent_id ?? "", connected: false };
+  return { label: r.display ?? label, agent_id: r.agent_id ?? "", last_seen: null };
 }
 
 /** By agent_id, never by name: two leftover rows can share a name. */

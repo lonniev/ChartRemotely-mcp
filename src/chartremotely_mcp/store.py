@@ -295,8 +295,8 @@ class AgentStore:
         A name is matched loosely by :func:`displays.match` ("mini mac" and
         "mini" both find "Mac mini"). Omitted, it means the only display
         there is. Raises NoSuchDisplay when nothing matches and
-        AmbiguousDisplay when several do and it is not the case that exactly
-        one of them is live.
+        AmbiguousDisplay when several do and they share the same newest
+        ``last_seen``.
         """
         owned = await self.for_npub(npub)
         if not owned:
@@ -314,11 +314,12 @@ class AgentStore:
         if len(match) == 1:
             return match[0]
         # Re-pairing leaves the old row behind under the same name, and a
-        # loose name can find several. The live one is the one the caller
-        # means - but only when there is exactly one.
-        live = [a for a in match if a.connected()]
-        if len(live) == 1:
-            return live[0]
+        # loose name can find several. Without a heartbeat the newest
+        # last_seen is the one the caller means - but only when it is unique.
+        newest = max(a.last_seen for a in match)
+        leaders = [a for a in match if a.last_seen == newest]
+        if len(leaders) == 1:
+            return leaders[0]
         raise AmbiguousDisplay(display, match)
 
     async def forget(self, npub: str, display: str) -> Agent:
@@ -463,10 +464,11 @@ class AgentStore:
                    timeout: float = COMMAND_TIMEOUT_SECONDS) -> str:
         """Queue a command and wait for the agent's reply.
 
-        Raises TimeoutError when nothing answers, which the caller must
-        treat as a failure and refund. The row is deleted either way: a
-        chart command is only meaningful now, and a stale one must never
-        surface later when an agent reconnects.
+        Raises TimeoutError when nothing answers, and ValueError when the
+        wake reaches zero relays. The caller must treat either as a
+        failure and refund. The row is deleted either way: a chart command
+        is only meaningful now, and a stale one must never surface later
+        when an agent reconnects.
         """
         result = await self._neon._execute(
             f"INSERT INTO {self._t('chart_commands')} (agent_id, command) "
@@ -475,13 +477,11 @@ class AgentStore:
         if not rows:
             raise RuntimeError("could not queue the command")
         request_id = rows[0]["id"]
-        # Best-effort: a missed ping leaves the row for the agent's next
-        # poll. Enqueueing has already succeeded, so a relay failure must
-        # not raise.
-        await wake.publish_wake(agent_id, self._runtime)
-
         deadline = time.time() + timeout
         try:
+            # A wake that reaches zero relays cannot reach the agent. Fail
+            # now so a paid tool rolls back, rather than waiting out timeout.
+            await wake.publish_command_wake(agent_id, self._runtime, timeout=timeout)
             while time.time() < deadline:
                 await asyncio.sleep(RESULT_POLL_SECONDS)
                 got = await self._neon._execute(

@@ -6,19 +6,20 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, Link2, LogOut, Mic, MonitorOff, MonitorPlay, Trash2, X } from "lucide-react";
+import { Check, Link2, LogOut, Mic, Monitor, Trash2, X } from "lucide-react";
 import { ProofRequiredError } from "@tollbooth-dpyc/web";
 import {
   AccountPage,
   BalanceAndTopUp,
   LanguageChooser,
   Tx,
+  useTimezone,
   type BuildInfoPanelClassNames,
   type Session,
   type UsageSummaryClassNames,
 } from "@tollbooth-dpyc/web/react";
 import { forgetDisplay, getShortcut, listDisplays, pairDisplay, type Display } from "../lib/chart";
-import { displayNames, normalizeCode, orderDisplays } from "../lib/screens";
+import { displayNames, normalizeCode, orderDisplays, takenAgo } from "../lib/screens";
 import { useT, WORDS } from "../i18n";
 
 const card = "rounded-2xl border border-[var(--tb-line)] bg-[var(--tb-surface)] p-4";
@@ -118,6 +119,7 @@ export default function Profile({ session }: { session: Session }) {
 
 function Displays() {
   const t = useT();
+  const [, zone] = useTimezone();
   const [displays, setDisplays] = useState<Display[] | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -159,12 +161,11 @@ function Displays() {
           const name = names.get(d.agent_id) ?? d.label;
           return (
             <li key={d.agent_id} className="flex items-center gap-3 py-2.5">
-              {d.connected ? (
-                <MonitorPlay size={18} className="text-[var(--tb-ok)]" aria-label={t("views.screens.connected")} />
-              ) : (
-                <MonitorOff size={18} className="text-[var(--tb-muted)]" aria-label={t("views.screens.offline")} />
-              )}
+              <Monitor size={18} className="text-[var(--tb-muted)]" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
+              <span className="flex-none text-xs text-[var(--tb-muted)]" title={d.last_seen ?? undefined}>
+                {d.last_seen ? takenAgo(d.last_seen, zone) : t("views.screens.neverSeen")}
+              </span>
               {confirming === d.agent_id ? (
                 <>
                   <span className="text-xs text-[var(--tb-muted)]">{t("views.profile.removeAsk")}</span>

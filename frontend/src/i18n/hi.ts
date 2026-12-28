@@ -167,8 +167,7 @@ const words: Translation = {
   "views.screens.open": "{{picture}} को पूरी स्क्रीन पर खोलें",
   "views.screens.pair": "स्क्रीन पेयर करें",
   "views.screens.yours": "आपकी स्क्रीनें",
-  "views.screens.connected": "जुड़ी हुई",
-  "views.screens.offline": "ऑफ़लाइन",
+  "views.screens.neverSeen": "कभी नहीं दिखी",
   "views.screens.shootOf": "{{name}} की तस्वीर लें",
   "views.screens.shoot": "तस्वीर लें",
   "views.screens.examples": "यह पन्ना कैसे भरता है",
@@ -199,7 +198,7 @@ const words: Translation = {
   "views.profile.namePlaceholder": "नाम, जैसे डेस्क",
   "views.profile.pairing": "पेयर हो रही है…",
   "views.profile.pair": "पेयर करें",
-  "views.profile.paired": "{{name}} पेयर हो गई। इसका रिले चलते ही यह जुड़ी हुई दिखेगी।",
+  "views.profile.paired": "{{name}} पेयर हो गई। एजेंट के अगले पोल पर last_seen अपडेट होगा।",
   "views.profile.shortcut": "Siri शॉर्टकट पाएँ",
 
   // ─── lib ───

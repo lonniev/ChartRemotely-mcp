@@ -167,8 +167,7 @@ const words: Translation = {
   "views.screens.open": "全屏打开 {{picture}}",
   "views.screens.pair": "配对一块屏幕",
   "views.screens.yours": "你的屏幕",
-  "views.screens.connected": "已连接",
-  "views.screens.offline": "离线",
+  "views.screens.neverSeen": "从未出现",
   "views.screens.shootOf": "给 {{name}} 拍一张图片",
   "views.screens.shoot": "拍一张图片",
   "views.screens.examples": "这个页面会如何填满",
@@ -199,7 +198,7 @@ const words: Translation = {
   "views.profile.namePlaceholder": "名称，例如 书桌",
   "views.profile.pairing": "配对中…",
   "views.profile.pair": "配对",
-  "views.profile.paired": "已配对 {{name}}。它的中继运行后会显示为已连接。",
+  "views.profile.paired": "已配对 {{name}}。代理下次轮询时会更新 last_seen。",
   "views.profile.shortcut": "获取 Siri 快捷指令",
 
   // ─── lib ───

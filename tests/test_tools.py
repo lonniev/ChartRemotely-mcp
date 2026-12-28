@@ -165,14 +165,21 @@ async def test_a_proven_caller_sees_their_displays(monkeypatch, billing):
     assert result.structured_content["displays"][0]["label"] == "desk"
 
 
-async def test_an_idle_display_seen_two_minutes_ago_is_still_connected(monkeypatch, billing):
-    """Wake-capable agents poll on a fallback longer than five minutes, so
-    two minutes of quiet is not offline."""
-    idle = Agent(agent_id="a1", npub=NPUB, label="desk", secret="",
-                 last_seen=time.time() - 120)
+async def test_status_reports_last_seen_instead_of_connected(monkeypatch, billing):
+    seen = 1_700_000_000.0
+    idle = Agent(agent_id="a1", npub=NPUB, label="desk", secret="", last_seen=seen)
     use(monkeypatch, FakeStore(displays=[idle]))
     result = await call("agent_status")
-    assert result.structured_content["displays"][0]["connected"] is True
+    display = result.structured_content["displays"][0]
+    assert "connected" not in display
+    assert display["last_seen"] == "2023-11-14T22:13:20+00:00"
+
+
+async def test_status_last_seen_is_null_when_the_display_has_never_polled(monkeypatch, billing):
+    silent = Agent(agent_id="a1", npub=NPUB, label="desk", secret="", last_seen=0)
+    use(monkeypatch, FakeStore(displays=[silent]))
+    result = await call("agent_status")
+    assert result.structured_content["displays"][0]["last_seen"] is None
 
 
 async def test_forget_removes_the_display(monkeypatch, billing):
@@ -194,6 +201,23 @@ async def test_a_display_that_never_answers_costs_nothing(monkeypatch, billing, 
     result = await call(tool, **args)
     assert billing == {**billing, "debit": 1, "rollback": 1}
     assert server.NO_ANSWER in str(result.structured_content or result.content)
+
+
+async def test_a_never_seen_display_is_still_sent_the_command(monkeypatch, billing):
+    """Commands go straight to wake + timeout. There is no connected pre-check."""
+    silent = Agent(agent_id="a1", npub=NPUB, label="desk", secret="", last_seen=0)
+    fake = use(monkeypatch, FakeStore(displays=[silent], reply=TimeoutError()))
+    result = await call("read_chart")
+    assert fake.sent == ["read"]
+    assert billing["rollback"] == 1
+    assert server.NO_ANSWER in str(result.structured_content or result.content)
+
+
+async def test_a_wake_that_reaches_no_relay_costs_nothing(monkeypatch, billing):
+    use(monkeypatch, FakeStore(reply=ValueError("wake reached zero relays")))
+    result = await call("read_chart")
+    assert billing["rollback"] == 1
+    assert "zero relays" in str(result.structured_content or result.content)
 
 
 async def test_a_mistyped_display_name_costs_nothing(monkeypatch, billing):
@@ -536,14 +560,14 @@ def test_an_unknown_name_lists_the_owners_displays(monkeypatch):
                         "displays": ["desk", "Mac Mini", "attic"]}
 
 
-def test_an_offline_display_is_reported_not_queued(monkeypatch):
+def test_a_never_seen_display_is_still_forwarded_the_command(monkeypatch):
     fake = ForwardingStore()
     r = forward(fake, monkeypatch, display="Attic", cmd="read")
-    assert r.status_code == 503 and "attic is offline" in r.json()["error"]
-    assert fake.to == []
+    assert r.status_code == 200
+    assert fake.to == [("a3", "read")]
 
 
-def test_an_idle_display_seen_two_minutes_ago_is_not_refused_as_offline(monkeypatch):
+def test_an_idle_display_seen_two_minutes_ago_is_forwarded(monkeypatch):
     fake = ForwardingStore(displays=[
         Agent(agent_id="a1", npub=NPUB, label="desk", secret="", last_seen=time.time()),
         Agent(agent_id="a2", npub=NPUB, label="Mac Mini", secret="",
@@ -554,15 +578,11 @@ def test_an_idle_display_seen_two_minutes_ago_is_not_refused_as_offline(monkeypa
     assert fake.to == [("a2", "read")]
 
 
-def test_a_display_silent_past_the_connected_window_is_offline(monkeypatch):
-    from chartremotely_mcp.agents import CONNECTED_WITHIN_SECONDS
-    fake = ForwardingStore(displays=[
-        Agent(agent_id="a1", npub=NPUB, label="desk", secret="", last_seen=time.time()),
-        Agent(agent_id="a2", npub=NPUB, label="Mac Mini", secret="",
-              last_seen=time.time() - CONNECTED_WITHIN_SECONDS - 1),
-    ])
+def test_a_wake_failure_on_forward_is_reported_without_waiting(monkeypatch):
+    fake = ForwardingStore(reply=ValueError("wake reached zero relays"))
     r = forward(fake, monkeypatch, display="Mac Mini", cmd="read")
-    assert r.status_code == 503 and fake.to == []
+    assert r.status_code == 503
+    assert "zero relays" in r.json()["error"]
 
 
 def test_the_callers_own_name_sends_it_back_to_run_itself(monkeypatch):
@@ -606,6 +626,24 @@ def test_a_display_that_never_answers_is_a_timeout(monkeypatch):
     assert r.status_code == 504
 
 
+def test_forward_timeout_is_shorter_than_a_tool_call(monkeypatch):
+    """Quirk kept on purpose: a Siri Shortcut is waiting, so /agent/forward
+    uses FORWARD_TIMEOUT_SECONDS (25), not the 45-second tool timeout."""
+    seen: list[float] = []
+    fake = ForwardingStore()
+
+    async def send(agent_id, command, timeout=0):
+        seen.append(timeout)
+        fake.to.append((agent_id, command))
+        return "ok"
+
+    fake.send = send
+    r = forward(fake, monkeypatch, display="Mac Mini", cmd="read")
+    assert r.status_code == 200
+    from chartremotely_mcp.agents import FORWARD_TIMEOUT_SECONDS
+    assert seen == [FORWARD_TIMEOUT_SECONDS]
+
+
 @pytest.mark.parametrize("body", [
     {"display": "Mac Mini", "cmd": "x" * 201},
     {"display": "Mac Mini", "cmd": "set PLTR\n| daily"},
@@ -624,13 +662,11 @@ def test_a_malformed_forward_is_refused_before_anything_is_sent(monkeypatch, bod
 # -- immediate poll and the wake contract --------------------------------------
 
 WAKE = {
-    "kind": 24101,
-    "tag": "d",
-    "topic": "chartremotely-wake",
+    "kind": 30078,
+    "tag": "chartremotely-wake",
+    "topic": "chartremotely:a1",
     "relays": ["wss://relay.example"],
-    "fallback_poll_seconds": 360,
-    "connected_within_seconds": 450,
-    "filter": {"kinds": [24101], "authors": ["ab" * 32], "#d": ["a1"]},
+    "filter": {"kinds": [30078], "authors": ["ab" * 32], "#d": ["chartremotely:a1"], "limit": 1},
 }
 
 
@@ -652,8 +688,8 @@ def test_poll_returns_at_once_with_wake_details_when_nothing_is_queued(
     assert r.status_code == 200
     body = r.json()
     assert "command" not in body and "id" not in body
-    assert body["wake"]["kind"] == 24101
-    assert body["wake"]["filter"]["#d"] == ["a1"]
+    assert body["wake"]["kind"] == 30078
+    assert body["wake"]["filter"]["#d"] == ["chartremotely:a1"]
     assert fake.touched == ["a1"]
 
 
@@ -667,7 +703,7 @@ def test_poll_returns_a_queued_command_in_the_old_shape_plus_wake(
     assert r.status_code == 200
     body = r.json()
     assert body["id"] == "c1" and body["command"] == "set PLTR | daily"
-    assert body["wake"]["kind"] == 24101
+    assert body["wake"]["kind"] == 30078
 
 
 def test_a_stranger_cannot_poll(monkeypatch, wake_details):
@@ -687,5 +723,6 @@ def test_collect_returns_wake_details_once_paired(monkeypatch, wake_details):
     assert waiting.json() == {"paired": False}
     body = paired.json()
     assert body["paired"] is True and body["agent_id"] == "a1" and body["secret"] == "s1"
-    assert body["wake"]["kind"] == 24101
-    assert body["wake"]["fallback_poll_seconds"] == 360
+    assert body["wake"]["kind"] == 30078
+    assert body["wake"]["topic"] == "chartremotely:a1"
+    assert "fallback_poll_seconds" not in body["wake"]

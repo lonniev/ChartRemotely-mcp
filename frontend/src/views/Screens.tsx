@@ -462,6 +462,7 @@ function DisplayRow({
   onShoot: (d: Display) => void;
 }) {
   const t = useT();
+  const [, zone] = useTimezone();
   if (!displays.length) {
     return (
       <div className="mt-8 flex justify-center">
@@ -488,16 +489,18 @@ function DisplayRow({
               className="inline-flex items-center gap-2 rounded-full border border-[var(--tb-line)] bg-[var(--tb-surface)] py-1 pl-4 pr-1"
             >
               <span
-                className={`h-2.5 w-2.5 flex-none rounded-full ${d.connected ? "bg-[var(--tb-ok)]" : "bg-[var(--tb-line)]"}`}
-                title={d.connected ? t("views.screens.connected") : t("views.screens.offline")}
-              />
+                className="max-w-28 truncate text-xs text-[var(--tb-muted)]"
+                title={d.last_seen ?? t("views.screens.neverSeen")}
+              >
+                {d.last_seen ? takenAgo(d.last_seen, zone) : t("views.screens.neverSeen")}
+              </span>
               <span className="max-w-40 truncate text-sm">{name}</span>
               <button
                 type="button"
                 onClick={() => onShoot(d)}
-                disabled={!d.connected || busy}
+                disabled={busy}
                 aria-label={t("views.screens.shootOf", { name })}
-                title={d.connected ? t("views.screens.shoot") : t("views.screens.offline")}
+                title={t("views.screens.shoot")}
                 className="flex h-10 w-10 flex-none items-center justify-center rounded-full bg-[var(--tb-accent)] text-[var(--tb-on-accent)] disabled:opacity-30"
               >
                 {busy ? <Loader2 size={18} className="animate-spin" /> : <Camera size={18} />}

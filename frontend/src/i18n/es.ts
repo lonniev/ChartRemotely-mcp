@@ -167,8 +167,7 @@ const words: Translation = {
   "views.screens.open": "Abrir {{picture}} a pantalla completa",
   "views.screens.pair": "Emparejar una pantalla",
   "views.screens.yours": "Tus pantallas",
-  "views.screens.connected": "Conectada",
-  "views.screens.offline": "Sin conexión",
+  "views.screens.neverSeen": "Nunca vista",
   "views.screens.shootOf": "Tomar una imagen de {{name}}",
   "views.screens.shoot": "Tomar una imagen",
   "views.screens.examples": "Cómo se llena esta página",
@@ -199,7 +198,7 @@ const words: Translation = {
   "views.profile.namePlaceholder": "Nombre, p. ej. Escritorio",
   "views.profile.pairing": "Emparejando…",
   "views.profile.pair": "Emparejar",
-  "views.profile.paired": "{{name}} emparejada. Se verá conectada cuando su relé esté en marcha.",
+  "views.profile.paired": "{{name}} emparejada. last_seen se actualiza cuando el agente vuelva a consultar.",
   "views.profile.shortcut": "Obtener el Atajo de Siri",
 
   // ─── lib ───
