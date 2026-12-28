@@ -6,16 +6,24 @@ import { registerChartRemotely } from "../i18n/index.ts";
 
 await registerChartRemotely();
 
-const d = (label: string, agent_id: string, connected: boolean) => ({ label, agent_id, connected });
+const d = (label: string, agent_id: string, last_seen: string | null) => ({ label, agent_id, last_seen });
 
-test("a live display leads, then names in order", () => {
-  const out = orderDisplays([d("Wall", "a1", false), d("Desk", "b2", true), d("Attic", "c3", false)]);
-  assert.deepEqual(out.map((x) => x.label), ["Desk", "Attic", "Wall"]);
+test("the most recently seen display leads, then names in order", () => {
+  const out = orderDisplays([
+    d("Wall", "a1", "2026-09-23T10:00:00Z"),
+    d("Desk", "b2", "2026-09-23T12:00:00Z"),
+    d("Attic", "c3", null),
+  ]);
+  assert.deepEqual(out.map((x) => x.label), ["Desk", "Wall", "Attic"]);
 });
 
 test("two displays with one name are told apart; a unique name is left alone", () => {
   // The owner's account carries three leftover rows all called "display".
-  const names = displayNames([d("display", "7f3a99", false), d("display", "c01d22", true), d("Desk", "e5e5e5", true)]);
+  const names = displayNames([
+    d("display", "7f3a99", null),
+    d("display", "c01d22", "2026-09-23T12:00:00Z"),
+    d("Desk", "e5e5e5", "2026-09-23T12:00:00Z"),
+  ]);
   assert.equal(names.get("7f3a99"), "display · 7f3a");
   assert.equal(names.get("c01d22"), "display · c01d");
   assert.equal(names.get("e5e5e5"), "Desk");

@@ -167,8 +167,7 @@ const words: Translation = {
   "views.screens.open": "Ouvrir {{picture}} en plein écran",
   "views.screens.pair": "Appairer un écran",
   "views.screens.yours": "Tes écrans",
-  "views.screens.connected": "Connecté",
-  "views.screens.offline": "Hors ligne",
+  "views.screens.neverSeen": "Jamais vu",
   "views.screens.shootOf": "Prendre une image de {{name}}",
   "views.screens.shoot": "Prendre une image",
   "views.screens.examples": "Comment cette page se remplit",
@@ -199,7 +198,7 @@ const words: Translation = {
   "views.profile.namePlaceholder": "Nom, p. ex. Bureau",
   "views.profile.pairing": "Appairage…",
   "views.profile.pair": "Appairer",
-  "views.profile.paired": "{{name}} appairé. Il apparaît comme connecté dès que son relais tourne.",
+  "views.profile.paired": "{{name}} appairé. last_seen se met à jour au prochain poll de l'agent.",
   "views.profile.shortcut": "Obtenir le Raccourci Siri",
 
   // ─── lib ───

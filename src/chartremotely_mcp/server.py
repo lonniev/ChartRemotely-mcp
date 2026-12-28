@@ -67,7 +67,7 @@ mcp = FastMCP(
         "3. Call chart_pair_agent(code, label) here to adopt it\n"
         "4. Call chart_get_shortcut for the Apple Shortcut (free)\n\n"
         "## Managing displays\n"
-        "chart_agent_status lists your displays and whether each is live; "
+        "chart_agent_status lists your displays and when each was last seen; "
         "chart_forget_display removes one you no longer use. "
         "chart_snapshot_display returns a picture of what a display shows, "
         "and keeps it; chart_latest_snapshot shows one a display kept — the "
@@ -135,7 +135,7 @@ _DOMAIN_TOOLS = [
         category="read",
         title="Display status",
         behavior=READS,
-        intent="List paired displays and whether they are connected",
+        intent="List paired displays and when each was last seen",
     ),
     ToolIdentity(
         tool_id=FORGET_DISPLAY_UUID,
@@ -282,10 +282,13 @@ async def pair_agent(
 
 @tool
 async def agent_status(npub: PatronNpub = "") -> dict[str, Any]:
-    """List the displays paired to you, whether each is connected, and the
+    """List the displays paired to you, when each was last seen, and the
     captures each has kept: by symbol, the most recently captured symbol
     first, and each symbol's captures newest first. Pass a capture's ``id``
-    (or just a symbol) to chart_latest_snapshot to see it."""
+    (or just a symbol) to chart_latest_snapshot to see it.
+
+    ``last_seen`` is an ISO-8601 UTC timestamp of the display's last
+    authenticated poll, or null if it has never polled."""
     if err := await runtime.require_caller_proof(npub):
         return err
     db = await store()
@@ -293,7 +296,8 @@ async def agent_status(npub: PatronNpub = "") -> dict[str, Any]:
     kept = await db.kept_captures(npub)
     return {
         "displays": [
-            {"label": a.label, "agent_id": a.agent_id, "connected": a.connected(),
+            {"label": a.label, "agent_id": a.agent_id,
+             "last_seen": _iso(a.last_seen) if a.last_seen else None,
              "kept": [_kept_symbol(k) for k in kept.get(a.agent_id, [])]}
             for a in owned
         ],
@@ -403,9 +407,10 @@ async def _relay(npub: str, display: str, command: str) -> tuple[agents.Agent, s
     """Send one command to one of the caller's displays and await its reply.
 
     Raises ValueError for anything that is not the caller's to pay for - an
-    unknown display, or one that never answered - because ``paid_tool``
-    rolls the debit back only when the body raises. Returning ``ok: False``
-    instead kept the fare for a command that went nowhere.
+    unknown display, a wake that reached no relay, or one that never
+    answered - because ``paid_tool`` rolls the debit back only when the
+    body raises. Returning ``ok: False`` instead kept the fare for a
+    command that went nowhere.
     """
     db = await store()
     try:
@@ -493,7 +498,7 @@ async def _keep_live(agent: agents.Agent,
     db = await store()
     try:
         said = await db.send(agent.agent_id, "read", timeout=LABEL_TIMEOUT_SECONDS)
-    except (TimeoutError, RuntimeError):
+    except (TimeoutError, RuntimeError, ValueError):
         said = ""
     symbol, scale = agents.read_label(said)
     try:
@@ -570,9 +575,8 @@ async def agent_collect(request: Request) -> JSONResponse:
 async def agent_poll(request: Request) -> JSONResponse:
     """Claim a waiting command, or answer empty, without holding the request.
 
-    An idle agent is woken by a Nostr ping and then polls once. The
-    response still carries ``id`` and ``command`` when work is waiting, so
-    an agent that has not yet learned the wake contract keeps working.
+    An idle agent is woken by a Nostr kind-30078 wake and then polls once.
+    The response still carries ``id`` and ``command`` when work is waiting.
     ``wake`` is always present so a paired agent can refresh relays and
     the operator key without a second round trip.
     """
@@ -694,11 +698,11 @@ async def agent_forward(request: Request) -> JSONResponse:
     if target.agent_id == caller.agent_id:
         # The caller was told its own name: it runs the command itself.
         return JSONResponse({"self": True, "display": target.label})
-    if not target.connected():
-        return JSONResponse({"error": f"{target.label} is offline", "display": target.label},
-                            status_code=503)
     try:
         reply = await db.send(target.agent_id, command, timeout=agents.FORWARD_TIMEOUT_SECONDS)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc), "display": target.label},
+                            status_code=503)
     except TimeoutError:
         return JSONResponse({"error": f"{target.label} did not answer", "display": target.label},
                             status_code=504)

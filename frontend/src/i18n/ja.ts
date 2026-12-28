@@ -167,8 +167,7 @@ const words: Translation = {
   "views.screens.open": "{{picture}} を全画面で開く",
   "views.screens.pair": "スクリーンをペアリング",
   "views.screens.yours": "あなたのスクリーン",
-  "views.screens.connected": "接続中",
-  "views.screens.offline": "オフライン",
+  "views.screens.neverSeen": "未確認",
   "views.screens.shootOf": "{{name}} の画像を撮る",
   "views.screens.shoot": "画像を撮る",
   "views.screens.examples": "このページの埋まり方",
@@ -199,7 +198,7 @@ const words: Translation = {
   "views.profile.namePlaceholder": "名前（例：デスク）",
   "views.profile.pairing": "ペアリング中…",
   "views.profile.pair": "ペアリング",
-  "views.profile.paired": "{{name}} をペアリングしました。リレーが動き出すと接続中と表示されます。",
+  "views.profile.paired": "{{name}} をペアリングしました。エージェントが次にポーリングすると last_seen が更新されます。",
   "views.profile.shortcut": "Siri ショートカットを入手",
 
   // ─── lib ───

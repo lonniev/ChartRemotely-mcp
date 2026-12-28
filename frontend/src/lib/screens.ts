@@ -8,14 +8,16 @@ import { tr } from "../i18n/index.ts";
 export interface DisplayLike {
   label: string;
   agent_id: string;
-  connected: boolean;
+  last_seen: string | null;
 }
 
-/** Live displays first, then by name — the one you can look at leads. */
+/** Most recently seen first, then by name. A display that has never polled sorts last. */
 export function orderDisplays<T extends DisplayLike>(displays: T[]): T[] {
-  return [...displays].sort(
-    (a, b) => Number(b.connected) - Number(a.connected) || a.label.localeCompare(b.label),
-  );
+  return [...displays].sort((a, b) => {
+    const aSeen = a.last_seen ? Date.parse(a.last_seen) : 0;
+    const bSeen = b.last_seen ? Date.parse(b.last_seen) : 0;
+    return bSeen - aSeen || a.label.localeCompare(b.label);
+  });
 }
 
 /**

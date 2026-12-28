@@ -8,10 +8,10 @@ The operator never touches a broker API and never drives a GUI itself. It
 pairs agents, bills per request, and relays a narrow vocabulary.
 
 An idle agent does not hold an HTTP poll open. When a command is queued
-the operator publishes a signed Nostr wake ping (kind 24101) naming the
-target `agent_id`; the agent then polls once. `POST /agent/poll` answers
-at once. The ping carries no command and no secret. Details of the
-subscription, verification rules, and the idle fallback are in
+the operator publishes a signed Nostr wake (kind 30078) on topic
+`chartremotely:<agent_id>`; the agent then polls once. `POST /agent/poll`
+answers at once. The wake carries no command, ticker, npub, or secret.
+Details of the subscription and verification rules are in
 [PROTOCOL.md](PROTOCOL.md#nostr-push-wake).
 
 ## Why this exists
@@ -43,7 +43,7 @@ cd frontend && npm install && npm run dev   # tests run as part of npm run build
 |---|---|---|
 | `get_shortcut` | **free** | Returns the Apple Shortcut, ready to import |
 | `pair_agent` | free | Binds an agent to the caller's npub |
-| `agent_status` | free | Which displays are paired, and are they connected |
+| `agent_status` | free | Which displays are paired, and when each was last seen |
 | `forget_display` | free | Removes a display and the secret it signed in with |
 | `show_chart` | metered | Put a security on a paired display |
 | `read_chart` | metered | What a display is currently showing |
