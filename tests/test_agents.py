@@ -192,6 +192,24 @@ async def test_enqueueing_publishes_a_wake_and_still_waits_when_publish_fails(mo
     assert any(sql.startswith("DELETE") for sql in neon.sql)
 
 
+async def test_send_does_not_inspect_last_seen_before_queueing(monkeypatch):
+    """Quirk: store.send never looks at last_seen. Liveness is decided by
+    resolve() and by /agent/forward, not by the command bus itself."""
+    published: list[str] = []
+
+    async def no_wake(agent_id, runtime):
+        published.append(agent_id)
+        return False
+
+    monkeypatch.setattr("chartremotely_mcp.store.wake.publish_wake", no_wake)
+    neon = FakeNeon({"rows": [{"id": "r1"}]})
+    s = AgentStore(neon_vault=neon, runtime=FakeRuntime())
+    with pytest.raises(TimeoutError):
+        await s.send("never-seen", "read", timeout=0.05)
+    assert published == ["never-seen"]
+    assert any("INSERT" in sql for sql in neon.sql)
+
+
 async def test_next_for_claims_once_and_returns_at_once():
     """The poll is a single claim, not a timed loop."""
     neon = FakeNeon({"rows": [{"id": "c1", "command": "read"}]})
@@ -566,6 +584,21 @@ async def test_a_display_is_found_by_its_normalised_name_or_its_id(monkeypatch):
 async def test_twins_with_no_single_live_one_are_refused_not_guessed(monkeypatch):
     s = store()
     twins = [agents.Agent(agent_id=i, npub="n", label="desk", secret="") for i in ("a1", "a2")]
+
+    async def mine(npub): return twins
+    monkeypatch.setattr(s, "for_npub", mine)
+    with pytest.raises(AmbiguousDisplay, match=r"desk \(a1\), desk \(a2\)"):
+        await s.resolve("n", "Desk")
+
+
+async def test_twins_that_are_both_live_are_refused_not_guessed(monkeypatch):
+    """Quirk of the connected window: two recently-seen rows sharing a name
+    are as ambiguous as two silent ones. Recency only decides when exactly
+    one of them is inside CONNECTED_WITHIN_SECONDS."""
+    s = store()
+    now = time.time()
+    twins = [agents.Agent(agent_id=i, npub="n", label="desk", secret="", last_seen=now)
+             for i in ("a1", "a2")]
 
     async def mine(npub): return twins
     monkeypatch.setattr(s, "for_npub", mine)

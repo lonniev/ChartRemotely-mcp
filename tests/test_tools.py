@@ -196,6 +196,17 @@ async def test_a_display_that_never_answers_costs_nothing(monkeypatch, billing, 
     assert server.NO_ANSWER in str(result.structured_content or result.content)
 
 
+async def test_a_never_seen_display_is_still_sent_the_command(monkeypatch, billing):
+    """Quirk: _relay does not consult Agent.connected(). PROTOCOL.md says an
+    offline agent fails fast; the tool path queues and waits out the timeout."""
+    silent = Agent(agent_id="a1", npub=NPUB, label="desk", secret="", last_seen=0)
+    fake = use(monkeypatch, FakeStore(displays=[silent], reply=TimeoutError()))
+    result = await call("read_chart")
+    assert fake.sent == ["read"]
+    assert billing["rollback"] == 1
+    assert server.NO_ANSWER in str(result.structured_content or result.content)
+
+
 async def test_a_mistyped_display_name_costs_nothing(monkeypatch, billing):
     use(monkeypatch, FakeStore())
     result = await call("read_chart", display="kitchen")
@@ -604,6 +615,24 @@ def test_a_display_that_never_answers_is_a_timeout(monkeypatch):
     fake = ForwardingStore(reply=TimeoutError())
     r = forward(fake, monkeypatch, display="Mac Mini", cmd="read")
     assert r.status_code == 504
+
+
+def test_forward_timeout_is_shorter_than_a_tool_call(monkeypatch):
+    """Quirk kept on purpose: a Siri Shortcut is waiting, so /agent/forward
+    uses FORWARD_TIMEOUT_SECONDS (25), not the 45-second tool timeout."""
+    seen: list[float] = []
+    fake = ForwardingStore()
+
+    async def send(agent_id, command, timeout=0):
+        seen.append(timeout)
+        fake.to.append((agent_id, command))
+        return "ok"
+
+    fake.send = send
+    r = forward(fake, monkeypatch, display="Mac Mini", cmd="read")
+    assert r.status_code == 200
+    from chartremotely_mcp.agents import FORWARD_TIMEOUT_SECONDS
+    assert seen == [FORWARD_TIMEOUT_SECONDS]
 
 
 @pytest.mark.parametrize("body", [
